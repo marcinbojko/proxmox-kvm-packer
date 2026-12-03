@@ -18,7 +18,11 @@
   - [Proxmox](#proxmox)
     - [Proxmox requirements](#proxmox-requirements)
     - [Usage](#usage)
+    - [Upgrading from 1.2.1 or older](#upgrading-from-121-or-older)
+    - [Disk layout](#disk-layout)
+    - [Docker template](#docker-template)
     - [Cloud-init drive](#cloud-init-drive)
+    - [Template cleanup](#template-cleanup)
     - [Provisioning](#provisioning)
     - [Updates](#updates)
   - [KVM](#kvm)
@@ -84,9 +88,9 @@ Consider buying me a coffee if you like my work. All donations are appreciated. 
   ```hcl
       disks = {
           cache_mode              = "writeback"
-          disk_size               = "50G"
+          disk_size               = "80G"
           format                  = "raw"
-          type                    = "sata"
+          type                    = "scsi"
           storage_pool            = "zfs"
       }
   ```
@@ -145,15 +149,60 @@ Consider buying me a coffee if you like my work. All donations are appreciated. 
 
   Supported version identifiers - each builds as BIOS (`-U false`, default) or UEFI (`-U true`):
 
-  | OS             | `-F` family | `-V` version identifiers                                                                                                                                                                                          |
-  | -------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | AlmaLinux      | `rhel`      | `almalinux88`, `almalinux89`, `almalinux810`, `almalinux92`, `almalinux93`, `almalinux94`, `almalinux95`, `almalinux96`, `almalinux97`, `almalinux98`, `almalinux10`, `almalinux101`, `almalinux102`              |
-  | Oracle Linux   | `rhel`      | `oraclelinux88`, `oraclelinux89`, `oraclelinux810`, `oraclelinux92`, `oraclelinux93`, `oraclelinux94`, `oraclelinux95`, `oraclelinux96`, `oraclelinux97`, `oraclelinux98`, `oraclelinux10`, `oraclelinux101`      |
-  | Rocky Linux    | `rhel`      | `rockylinux88`, `rockylinux89`, `rockylinux810`, `rockylinux92`, `rockylinux93`, `rockylinux94`, `rockylinux95`, `rockylinux96`, `rockylinux97`, `rockylinux98`, `rockylinux10`, `rockylinux101`, `rockylinux102` |
-  | Debian         | `debian`    | `debian12`, `debian13`                                                                                                                                                                                            |
-  | Ubuntu         | `ubuntu`    | `ubuntu2204`, `ubuntu2304`, `ubuntu2404`                                                                                                                                                                          |
-  | openSUSE Leap  | `sles`      | `opensuse_leap_15_5`, `opensuse_leap_15_6`                                                                                                                                                                        |
-  | Windows Server | `windows`   | `windows2019-std`, `windows2019-dc`, `windows2022-std`, `windows2022-dc`, `windows2025-std`, `windows2025-dc`                                                                                                     |
+  | OS             | `-F` family | `-V` version identifiers                                                                                                                                                                                                                                         |
+  | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | AlmaLinux      | `rhel`      | `almalinux88`, `almalinux89`, `almalinux810`, `almalinux92`, `almalinux93`, `almalinux94`, `almalinux95`, `almalinux96`, `almalinux97`, `almalinux98`, `almalinux10`, `almalinux101`, `almalinux102`                                                             |
+  | Oracle Linux   | `rhel`      | `oraclelinux88`, `oraclelinux89`, `oraclelinux810`, `oraclelinux92`, `oraclelinux93`, `oraclelinux94`, `oraclelinux95`, `oraclelinux96`, `oraclelinux97`, `oraclelinux98`, `oraclelinux10`, `oraclelinux101`                                                     |
+  | Rocky Linux    | `rhel`      | `rockylinux88`, `rockylinux89`, `rockylinux810`, `rockylinux92`, `rockylinux93`, `rockylinux94`, `rockylinux95`, `rockylinux96`, `rockylinux97`, `rockylinux98`, `rockylinux10`, `rockylinux101`, `rockylinux102`, `rockylinux98_docker`, `rockylinux102_docker` |
+  | Debian         | `debian`    | `debian12`, `debian13`                                                                                                                                                                                                                                           |
+  | Ubuntu         | `ubuntu`    | `ubuntu2204`, `ubuntu2304`, `ubuntu2404`                                                                                                                                                                                                                         |
+  | openSUSE Leap  | `sles`      | `opensuse_leap_15_5`, `opensuse_leap_15_6`                                                                                                                                                                                                                       |
+  | Windows Server | `windows`   | `windows2019-std`, `windows2019-dc`, `windows2022-std`, `windows2022-dc`, `windows2025-std`, `windows2025-dc`                                                                                                                                                    |
+
+### Upgrading from 1.2.1 or older
+
+Version 1.2.2 changes the disks of the AlmaLinux, Oracle Linux, Rocky Linux, openSUSE Leap and Debian templates. Ubuntu and Windows templates are not affected. Templates and VMs that already exist keep working - the changes apply to templates built from now on. Every change is listed in [CHANGELOG.md](CHANGELOG.md).
+
+- Update the Packer plugins first. `config.pkr.hcl` now asks for newer versions, and Packer refuses to build with older ones:
+
+  ```bash
+  packer init -upgrade config.pkr.hcl
+  ```
+
+- In your own copies of the variable packs, switch the OS disk to `scsi`. The AlmaLinux, Oracle Linux and Rocky Linux installers only accept a SCSI disk and stop with any other type:
+
+  ```hcl
+  # before
+  disks = {
+      disk_size             = "50G"
+      type                  = "virtio"
+      ...
+  }
+
+  # after
+  disks = {
+      disk_size             = "80G"
+      type                  = "scsi"
+      ...
+  }
+  ```
+
+  `80G` is the new size in the shipped variable packs and the new default in the templates. A pack that stays at `50G` still builds, with about 20G left for `/`.
+
+- The OS disk of a new template is `/dev/sda` instead of `/dev/vda`, on Proxmox slot `scsi0` instead of `virtio0`. Change cloud-init snippets, scripts and commands that name the old device or slot:
+
+  ```bash
+  # before
+  qm resize 123 virtio0 +20G
+
+  # after
+  qm resize 123 scsi0 +20G
+  ```
+
+- `/var/log` is now a separate 20G partition mounted with `noexec`, so nothing can be run from it. The partition number of `/` changed as well - see [Disk layout](#disk-layout).
+- BIOS builds of AlmaLinux, Oracle Linux and Rocky Linux 8/9 can no longer grow `/` in one step. Build the UEFI variant (`-U true`) for templates you plan to resize.
+- `docker_prepare` now creates two LVM volumes instead of one ext4 partition - see [Docker template](#docker-template).
+- A custom kickstart used with `proxmox_rhel.pkr.hcl` must list `cloud-init` and `cloud-utils-growpart` in `%packages`, because the build no longer installs them afterwards.
 
 ### Disk layout
 
@@ -170,8 +219,24 @@ Every template keeps `/` as the last partition on the OS disk, so it can be grow
 - The AlmaLinux, Oracle Linux and Rocky Linux kickstarts install only onto the OS disk (`ignoredisk --only-use=disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0`, Proxmox slot `scsi0`), so extra disks such as the Docker disk are left untouched. This needs a SCSI OS disk: with a `virtio` disk the installer stops because the disk is not found.
 - Every template has a separate `/var/log`, mounted with `nodev,nosuid,noexec` (as recommended by the CIS benchmarks), so a service flooding its logs fills `/var/log` instead of `/`. The systemd journal in `/var/log/journal` is limited by default to 10% of that partition (2G).
 - Debian partition sizes in `extra/files/debian/*/preseed.cfg` are written in decimal megabytes (`8590` = 8 GiB, `21475` = 20 GiB), because the Debian installer does not count in MiB.
-- Growing `/`: resize the disk in Proxmox and reboot the VM. With a cloud-init drive attached, cloud-init grows the partition and the file system on boot. Without one, run `growpart <disk> <partition number>` and `resize2fs <partition>` for the device shown by `findmnt -no SOURCE /`.
+- Growing `/`: resize the disk in Proxmox and reboot the VM. With a cloud-init drive attached, cloud-init grows the partition and the file system on boot. Without one, run `growpart <disk> <partition number>` for the device shown by `findmnt -no SOURCE /`, then grow the file system: `resize2fs <partition>` on `ext4`, or `btrfs filesystem resize max /` on openSUSE (`btrfs` takes the mount point, not the partition).
 - BIOS builds of AlmaLinux, Oracle Linux and Rocky Linux 8/9 use an MBR partition table, which holds only 4 primary partitions. The installer puts the remaining partitions, including `/`, into an extended partition, so growing `/` needs the extended partition grown first. Use the UEFI builds (GPT) for templates you plan to resize.
+
+Example - add 20G to `/` of VM `123`. On the Proxmox host:
+
+```bash
+qm resize 123 scsi0 +20G
+```
+
+With a cloud-init drive attached, reboot the VM and the new space is in `/`. Without one, finish inside the VM:
+
+```bash
+findmnt -no SOURCE /                 # prints the root partition, for example /dev/sda5
+sudo growpart /dev/sda 5             # disk and partition number from the line above
+sudo resize2fs /dev/sda5             # ext4: AlmaLinux, Oracle Linux, Rocky Linux, Debian
+sudo btrfs filesystem resize max /   # btrfs: openSUSE Leap, instead of resize2fs
+df -h /                              # check the new size
+```
 
 ### Docker template
 
@@ -191,6 +256,56 @@ Every template keeps `/` as the last partition on the OS disk, so it can be grow
 | `/var/lib/docker`     | `/dev/vg_docker/dockerdata` | the rest (~70%)    |
 
 Docker Engine itself is not installed - the template only prepares the storage.
+
+The two settings in the variable pack that make it a Docker template:
+
+```hcl
+# second disk, attached after the OS disk (Proxmox slot scsi1)
+extra_disks = [
+  {
+    cache_mode            = "none"
+    disk_size             = "140G"
+    format                = "raw"
+    type                  = "scsi"
+    storage_pool          = "zfs"
+    io_thread             = true
+    discard               = true
+  }
+]
+
+# tell Ansible to prepare that disk
+ansible_extra_args        = ["-e", "@extra/playbooks/provision_rocky9_variables.yml", "-e", "@variables/rockylinux9.yml", "-e", "{\"docker_prepare\": true, \"extra_device\": \"disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1\"}", "--scp-extra-args", "'-O'"]
+```
+
+`extra_disks` exists only in `proxmox_rhel.pkr.hcl`, so this works for AlmaLinux, Oracle Linux and Rocky Linux. Example - a Docker variant of AlmaLinux 9.8:
+
+```bash
+cp proxmox/variables_almalinux98.pkvars.hcl      proxmox/variables_almalinux98_docker.pkvars.hcl
+cp proxmox/variables_almalinux98_uefi.pkvars.hcl proxmox/variables_almalinux98_docker_uefi.pkvars.hcl
+# add the extra_disks block and the docker_prepare/extra_device arguments shown above
+# to variables_almalinux98_docker.pkvars.hcl, then build:
+./proxmox_generic.sh -V almalinux98_docker -F rhel -U true
+```
+
+The volume group name and the split come from the Ansible variables `docker_vg_name` and `docker_volumes`. Example - one volume for `/var/lib/docker` using the whole disk, as before version 1.2.2. Put it in the `variables/*.yml` file of your OS:
+
+```yaml
+docker_vg_name: vg_docker
+docker_volumes:
+  - name: dockerdata
+    size: 100%FREE
+    path: /var/lib/docker
+```
+
+`size` takes any LVM size such as `50G`, `30%VG` or `100%FREE`. Volumes are created in list order, so an entry with `100%FREE` must be the last one.
+
+To check the result on a clone:
+
+```bash
+lsblk /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+findmnt /var/lib/containerd
+findmnt /var/lib/docker
+```
 
 Both disks are referenced by their `/dev/disk/by-id/` names, because Linux does not guarantee that SCSI disks get the same `sda`/`sdb` order on every boot. `extra_device` in the Ansible variables takes either a kernel name (`sdb`) or a path relative to `/dev` (`disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1`).
 
@@ -234,6 +349,13 @@ The last build step removes everything that identifies the build VM, so every cl
 - With a cloud-init drive attached, cloud-init also replaces the SSH host keys (`ssh_deletekeys: true`) and writes the network config.
 - Debian's base `cloud.cfg` sets `apt: preserve_sources_list: true`. Without it, cloud-init replaces the Debian apt sources written by the preseed with Ubuntu mirrors on first boot and `apt-get update` fails. If your `cicustom` snippet has its own `apt:` section, keep this setting in it.
 
+To check that two clones do not share an identity, run this on both and compare - every line must differ:
+
+```bash
+cat /etc/machine-id
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
 ### Provisioning
 
 - For RHEl-based machines, provisioning is done by Ansible Playbooks `extra/playbooks` using variables from `variables/` folder
@@ -251,6 +373,30 @@ docker_prepare: false
 extra_device: ""
 install_motd: true
 ```
+
+Variables added in version 1.2.2, with their defaults from `extra/playbooks/provision_rhel.yaml`:
+
+| Variable                     | Default                                 | What it does                                                                                                    |
+| ---------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `disable_kdump`              | `true`                                  | Turns off `kdump.service` and removes the `crashkernel=` memory reservation from all installed kernels          |
+| `dnf_max_parallel_downloads` | `10`                                    | Number of packages `dnf` downloads at once; written to `/etc/dnf/dnf.conf`, so clones keep it                   |
+| `docker_vg_name`             | `vg_docker`                             | Name of the LVM volume group on the Docker disk (used only with `docker_prepare: true`)                         |
+| `docker_volumes`             | `containerd` 30%, `dockerdata` the rest | Logical volumes created in that volume group, with their mount points - see [Docker template](#docker-template) |
+
+Example - keep kdump and go back to the `dnf` default of 3 parallel downloads. Add to the `variables/*.yml` file of your OS, for example `variables/rockylinux9.yml`:
+
+```yaml
+disable_kdump: false
+dnf_max_parallel_downloads: 3
+```
+
+The same can be set for a single variable pack through `ansible_extra_args`:
+
+```ini
+ansible_extra_args        = ["-e", "@extra/playbooks/provision_rocky9_variables.yml", "-e", "@variables/rockylinux9.yml", "-e", "{\"disable_kdump\": false}", "--scp-extra-args", "'-O'"]
+```
+
+The `rhel` Proxmox build prints how long every Ansible task took (`ansible.posix.profile_tasks` callback), which shows where the build time goes.
 
 - For Ubuntu-based machines provisioning is done by scripts from `extra/files/ubuntu*` folders
 
@@ -289,6 +435,8 @@ KVM builds are separated by cloud-init groups. Currently supported groups are:
 - generic - generic cloud-init configuration
 - oci - Oracle Cloud Infrastructure cloud-init configuration
 - alicloud - Alibaba Cloud cloud-init configuration
+
+The KVM `rhel` build ends with the same cleanup as the Proxmox `rhel` template (see [Template cleanup](#template-cleanup)) and enables `fstrim.timer`.
 
 #### Ubuntu
 

@@ -2,6 +2,31 @@
 
 ## Version 1.2.2
 
+- [BREAKING_CHANGE] AlmaLinux, Oracle Linux, Rocky Linux, openSUSE Leap and Debian 12/13 templates use a `scsi` OS disk instead of `virtio` (Ubuntu and Windows are unchanged):
+  - inside a new template the OS disk is `/dev/sda` instead of `/dev/vda`, and in Proxmox it sits on slot `scsi0` instead of `virtio0`
+  - change everything that names the old device or slot: cloud-init snippets, scripts, monitoring, and commands such as `qm resize <vmid> virtio0 +20G` (now `scsi0`)
+  - templates and VMs built with an earlier version keep their `virtio` disk
+- [BREAKING_CHANGE] AlmaLinux, Oracle Linux and Rocky Linux Proxmox kickstarts install only onto the disk on Proxmox slot `scsi0`:
+  - a variable pack whose `disks` block has any `type` other than `"scsi"` (`"virtio"`, `"sata"`, `"ide"`) stops in the installer, because the disk is not found
+  - set `type = "scsi"` in your own copies of the variable packs
+- [BREAKING_CHANGE] New partition layout on AlmaLinux, Oracle Linux, Rocky Linux, openSUSE Leap and Debian 12/13 - a separate `/var/log` of 20 GiB, and `/` as the last partition:
+  - `/var/log` is mounted with `nodev,nosuid,noexec`, so nothing can be executed from it
+  - the partition number of `/` changed; read it with `findmnt -no SOURCE /` instead of hardcoding it
+  - Debian and openSUSE Leap: swap now sits before `/` and is 8 GiB (openSUSE Leap had 2 GiB)
+  - BIOS builds of AlmaLinux, Oracle Linux and Rocky Linux 8/9 use an MBR partition table and now have five partitions, so `/` is a logical partition inside an extended partition; growing `/` after a disk resize needs the extended partition grown first. The UEFI builds (GPT) are not affected
+- [BREAKING_CHANGE] OS disk size raised from `50G` to `80G` in all 42 AlmaLinux, Oracle Linux, Rocky Linux, openSUSE Leap and Debian variable packs:
+  - every template and every full clone is provisioned 30G larger; check the free space on the target storage pool
+  - the `disk_size` default in `proxmox_rhel.pkr.hcl`, `proxmox_rhel_blank.pkr.hcl`, `proxmox_sles.pkr.hcl` and `proxmox_debian.pkr.hcl` is `80G` as well; every shipped variable pack sets its own size, so the default only applies to a pack without a `disks` block
+  - a variable pack that keeps `50G` still builds, with about 20G left for `/`
+- [BREAKING_CHANGE] `docker_prepare` in `provision_rhel.yaml` creates a different storage layout:
+  - before: one ext4 partition labelled `docker`, mounted on `/var/lib/docker` by UUID and using the whole extra disk
+  - now: LVM volume group `vg_docker` with `/dev/vg_docker/containerd` on `/var/lib/containerd` (30%) and `/dev/vg_docker/dockerdata` on `/var/lib/docker` (the rest)
+  - the `docker` file system label is gone, and `/var/lib/docker` gets about 70% of the disk instead of all of it; set `docker_volumes` to a single entry with `size: 100%FREE` to keep one volume (example in the README)
+- [BREAKING_CHANGE] `config.pkr.hcl` requires newer Packer plugins - run `packer init -upgrade config.pkr.hcl` before the first build; Packer refuses to build while an installed plugin is older than its new minimum:
+  - `proxmox` was pinned to `= 1.2.1`, now `>= 1.2.4`
+  - `qemu` from `>= 1.0.9` to `>= 1.1.7`, `alicloud` from `>= 1.1.0` to `>= 1.2.0`, `windows-update` from `>= 0.14.1` to `>= 0.18.5`
+  - `ansible` from `~> 1` to `>= 1.1.6`, `vagrant` from `~> 1` to `>= 1.1.7`
+- [BREAKING_CHANGE] `proxmox_rhel.pkr.hcl` no longer installs `cloud-init` and `cloud-utils-growpart` with `dnf` after Ansible; a custom kickstart must list both packages in `%packages`
 - [PROXMOX] Rocky Linux 9.8 Docker template - new variable packs `variables_rockylinux98_docker.pkvars.hcl` and `variables_rockylinux98_docker_uefi.pkvars.hcl` (`80G` OS disk plus a `140G` Docker disk, templates `rockylinux9.8.docker[.uefi]`, tag `docker`)
 - [PROXMOX] Rocky Linux 10.2 Docker template - new variable packs `variables_rockylinux102_docker.pkvars.hcl` and `variables_rockylinux102_docker_uefi.pkvars.hcl` (same disks as the 9.8 one, templates `rockylinux10.2.docker[.uefi]`, tag `docker`)
 - [EXTRA] AlmaLinux, Oracle Linux and Rocky Linux Proxmox kickstarts install only onto the OS disk (`ignoredisk --only-use=disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0`), so an extra disk such as the Docker disk stays untouched; the Docker templates use the regular `ks.cfg`
@@ -43,6 +68,7 @@
 - [EXTRA] AlmaLinux, Oracle Linux and Rocky Linux kickstarts install `cloud-init` and `cloud-utils-growpart` from the DVD; `proxmox_rhel.pkr.hcl` no longer runs a separate network `dnf install` for them after Ansible
 - [PROXMOX] `proxmox_rhel.pkr.hcl` - enables the Ansible `ansible.posix.profile_tasks` callback, so the build output shows how long every provisioning task took
 - [README] Documented the Docker template layout, the disk layout of the RHEL-family and Debian templates (including how to grow `/`), and the template cleanup - what the build removes and what every clone recreates on first boot
+- [README] Added an `Upgrading from 1.2.1 or older` section with before/after examples for the breaking changes, examples for growing `/`, for `extra_disks` and `docker_volumes`, and a table of the new Ansible variables; the Docker version identifiers are now in the supported-versions table
 
 ## Version 1.2.1
 

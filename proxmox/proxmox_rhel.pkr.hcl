@@ -73,7 +73,7 @@ variable "disks" {
   })
   default = {
     cache_mode   = "none"
-    disk_size    = "50G"
+    disk_size    = "80G"
     format       = "qcow2"
     storage_pool = "local"
     type         = "scsi"
